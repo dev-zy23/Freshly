@@ -1,0 +1,32 @@
+# Swift and Xcode build state
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Packaging, diagnostics, and local verification artifacts
+/dist/
+/qa/
+*.app/
+*.dmg
+*.zip
+*.log
+
+# Personal libraries and generated metadata; keep source Tests tracked
+**/.library/
+/Freshly/
+/Libraries/
+/素材库/
+*.sqlite*
+*.db
+*.db-*
+
+# macOS and editor state
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

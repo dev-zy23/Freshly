@@ -1,0 +1,20 @@
+Freshly — a native macOS library for local visual media
+Copyright (C) 2026 dev-zy23
+SPDX-License-Identifier: GPL-3.0-only
+
+Freshly is free software. You may redistribute it and modify it under
+version 3 only of the GNU General Public License, as published by the
+Free Software Foundation.
+
+Freshly is provided without any warranty, including the implied warranties
+of merchantability or fitness for a particular purpose. The warranty and
+liability terms are set out in the GNU General Public License.
+
+A copy of the GNU General Public License version 3 is included in LICENSE.
+If you did not receive it, see <https://www.gnu.org/licenses/gpl-3.0.html>.
+LICENSE contains the unmodified GNU GPL v3 text, including the Free Software
+Foundation's copyright notice. This NOTICE states the project's copyright
+and applies version 3 only to Freshly; it does not alter the license text.
+
+Previously distributed MIT copies retain their original permissions.
+Deleting an older repository does not revoke those permissions.

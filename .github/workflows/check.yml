@@ -1,0 +1,32 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Test and package (Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: swift --version
+      - name: Test core behavior
+        run: swift test
+      - name: Build application bundle
+        run: ./scripts/build-app.sh
+      - name: Check bundle and repeat self-check
+        run: ./scripts/smoke-app.sh
