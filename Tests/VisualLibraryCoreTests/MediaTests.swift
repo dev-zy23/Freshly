@@ -78,6 +78,72 @@ final class MediaTests: XCTestCase {
         XCTAssertTrue(try scanner.scan(root: root, existing: [record]).isEmpty)
     }
 
+    func testPersistedInboxFlagsDoNotOverridePhysicalDirectoryMembership() throws {
+        let root = try directory()
+        let db = try LibraryDatabase(url: root.appendingPathComponent("library.sqlite"))
+        let cases: [(String, Bool)] = [
+            ("收集箱/image.png", true),
+            ("收集箱/参考/clip.mp4", true),
+            ("收集箱备份/image.png", false),
+            ("灵感/收集箱/image.png", false),
+            ("image.png", false)
+        ]
+        let records = cases.map { path, expected in
+            AssetRecord(relativePath: path, filename: URL(fileURLWithPath: path).lastPathComponent,
+                        collectionIDs: ["legacy-reference"], inInbox: !expected)
+        }
+        try db.upsert(records)
+        let reopened = try LibraryDatabase(url: root.appendingPathComponent("library.sqlite"))
+        let loaded = try reopened.fetchAssets()
+        for (path, expected) in cases {
+            let record = try XCTUnwrap(loaded.first { $0.relativePath == path })
+            XCTAssertEqual(record.isInInboxFolder, expected, path)
+            XCTAssertEqual(record.inInbox, !expected, "Legacy data remains decodable")
+            XCTAssertEqual(record.collectionIDs, ["legacy-reference"])
+        }
+        XCTAssertEqual(loaded.filter(\.isInInboxFolder).count, 2)
+    }
+
+    func testScannerReconcilesInboxMembershipAcrossMovesAndIncompleteWrites() throws {
+        let root = try directory()
+        let source = root.appendingPathComponent("generated.png")
+        try writeImage(to: source)
+        let scanner = MediaScanner(stabilityInterval: 0)
+        var original = try XCTUnwrap(scanner.scan(root: root, existing: []).first)
+        XCTAssertFalse(original.inInbox)
+        original.favorite = true
+        original.tags = ["冬日"]
+        original.note = "保留原始提示词"
+        original.collectionIDs = ["old-reference"]
+        let inbox = root.appendingPathComponent("收集箱/待整理", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let incoming = inbox.appendingPathComponent("generated.png")
+        try FileManager.default.moveItem(at: source, to: incoming)
+
+        var collected = try XCTUnwrap(scanner.scan(root: root, existing: [original]).first)
+        XCTAssertEqual(collected.id, original.id)
+        XCTAssertTrue(collected.isInInboxFolder)
+        XCTAssertTrue(collected.inInbox)
+        collected.inInbox = false // An older version could mark an inbox original as organized.
+        try Data().write(to: incoming)
+        let unfinished = try XCTUnwrap(scanner.scan(root: root, existing: [collected]).first)
+        XCTAssertTrue(unfinished.inInbox)
+        XCTAssertEqual(unfinished.note, original.note)
+        try writeImage(to: incoming)
+        let settled = try XCTUnwrap(scanner.scan(root: root, existing: [unfinished]).first)
+
+        let folder = try LibraryFolders.createProject(named: "界面参考", in: root)
+        try FileManager.default.moveItem(at: incoming, to: folder.appendingPathComponent("generated.png"))
+        let organized = try XCTUnwrap(scanner.scan(root: root, existing: [settled]).first)
+        XCTAssertEqual(organized.id, original.id)
+        XCTAssertFalse(organized.isInInboxFolder)
+        XCTAssertFalse(organized.inInbox)
+        XCTAssertTrue(organized.favorite)
+        XCTAssertEqual(organized.tags, original.tags)
+        XCTAssertEqual(organized.note, original.note)
+        XCTAssertEqual(organized.collectionIDs, original.collectionIDs)
+    }
+
     func testThumbnailUsesRequestedSizeAndInvalidatesModifiedOriginal() async throws {
         let root = try directory()
         let cache = try directory()

@@ -6,13 +6,15 @@ import Foundation
 import ImageIO
 import Darwin
 
-/// Reads only file attributes and image headers. Original files are never moved or modified.
+/// Reads only file attributes and image headers. Audio is classified without opening a player
+/// or decoding the track. Original files are never moved or modified.
 public struct MediaScanner: Sendable {
     public static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "heic", "heif", "tif", "tiff", "svg",
         "gif", "apng", "bmp", "avif", "ico", "icns"
     ]
     public static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    public static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "flac", "caf"]
 
     public let stabilityInterval: TimeInterval
 
@@ -22,7 +24,7 @@ public struct MediaScanner: Sendable {
 
     public static func isSupported(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        return imageExtensions.contains(ext) || videoExtensions.contains(ext)
+        return imageExtensions.contains(ext) || videoExtensions.contains(ext) || audioExtensions.contains(ext)
     }
 
     public func scan(root: URL, existing: [AssetRecord]) throws -> [AssetRecord] {
@@ -127,6 +129,9 @@ public struct MediaScanner: Sendable {
             let presentIDs = Set(result.map(\.id))
             result.append(contentsOf: existing.filter { !present.contains($0.relativePath) && !presentIDs.contains($0.id) })
         }
+        // The inbox is a real directory, including after a tracked rename or an incomplete write.
+        // Old collection membership and manually cleared inbox flags must not hide its originals.
+        for index in result.indices { result[index].inInbox = result[index].isInInboxFolder }
         return result.sorted {
             if $0.modifiedAt == $1.modifiedAt { return $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
             return $0.modifiedAt > $1.modifiedAt
@@ -149,14 +154,18 @@ public struct MediaScanner: Sendable {
            existing.fileIdentity == nil || existing.fileIdentity == identity {
             existing.filename = file.lastPathComponent
             existing.fileIdentity = identity
+            if Self.audioExtensions.contains(file.pathExtension.lowercased()) {
+                existing.kind = .audio
+                existing.width = nil; existing.height = nil
+            }
             return existing
         }
 
         let ext = file.pathExtension.lowercased()
-        var kind: MediaKind = Self.videoExtensions.contains(ext) ? .video : .image
+        var kind: MediaKind = Self.audioExtensions.contains(ext) ? .audio : Self.videoExtensions.contains(ext) ? .video : .image
         var width: Int?
         var height: Int?
-        if kind != .video,
+        if kind == .image,
            let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) {
             if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
                 width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
@@ -181,7 +190,8 @@ public struct MediaScanner: Sendable {
         item.height = height
         item.fileIdentity = identity
         // Preserve a previously probed duration, except when the file itself was replaced.
-        if previous?.modifiedAt != modifiedAt || previous?.byteSize != byteSize { item.duration = nil }
+        let identityChanged = previous?.fileIdentity != nil && previous?.fileIdentity != identity
+        if previous?.modifiedAt != modifiedAt || previous?.byteSize != byteSize || identityChanged { item.duration = nil }
         return item
     }
 

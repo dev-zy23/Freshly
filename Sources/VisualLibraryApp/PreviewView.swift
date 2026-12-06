@@ -12,6 +12,7 @@ struct PreviewView: View {
     @ObservedObject var state: LibraryState
     @State private var loadedImage: NSImage?
     @State private var failed = false
+    @StateObject private var pageNavigation = LocalPageSwipeNavigation()
 
     private var list: [AssetRecord] { state.visibleAssets }
     private var currentIndex: Int { list.firstIndex { $0.id == state.selectedID } ?? 0 }
@@ -21,7 +22,6 @@ struct PreviewView: View {
             if let asset = state.selectedAsset, let root = state.root {
                 HStack(spacing: 16) {
                     Button { state.togglePreview() } label: { Label("素材墙", systemImage: "chevron.left") }
-                        .keyboardShortcut(.escape, modifiers: [])
                     Rectangle().fill(AppTheme.border).frame(width: 1, height: 26)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(asset.filename)
@@ -36,10 +36,6 @@ struct PreviewView: View {
                     Spacer(minLength: 16)
                     HStack(spacing: 10) {
                         Text("\(currentIndex + 1) / \(list.count)").monospacedDigit().foregroundStyle(AppTheme.secondary).font(Typography.font(12))
-                        HStack(spacing: 2) {
-                            Button { state.moveSelection(-1) } label: { Image(systemName: "chevron.left") }.disabled(currentIndex == 0).help("上一张（←）")
-                            Button { state.moveSelection(1) } label: { Image(systemName: "chevron.right") }.disabled(currentIndex >= list.count - 1).help("下一张（→）")
-                        }.padding(2).background(AppTheme.subtle, in: RoundedRectangle(cornerRadius: 8))
                     }
                     Rectangle().fill(AppTheme.border).frame(width: 1, height: 22)
                     if state.scope == "trash" {
@@ -51,14 +47,22 @@ struct PreviewView: View {
                 Rectangle().fill(AppTheme.border).frame(height: 1)
                 GeometryReader { geometry in
                     Group {
-                        if asset.kind == .video {
-                            MoviePreview(url: asset.fileURL(in: root), playing: $state.moviePlaying).id(asset.id)
+                        if asset.kind == .audio {
+                            MusicPreview(url: asset.fileURL(in: root), filename: asset.filename, playing: $state.moviePlaying,
+                                onDuration: { value in
+                                    guard state.root?.standardizedFileURL == root.standardizedFileURL else { return }
+                                    state.updateMediaDuration(asset.id, duration: value)
+                                }, pageNavigation: pageNavigation, onPage: { state.moveSelection($0) })
+                                .id("\(root.path)|\(asset.relativePath)|\(asset.fileIdentity ?? "")|\(asset.byteSize)|\(asset.modifiedAt.timeIntervalSince1970)")
+                        } else if asset.kind == .video {
+                            MoviePreview(url: asset.fileURL(in: root), playing: $state.moviePlaying, pageNavigation: pageNavigation, onPage: { state.moveSelection($0) })
+                                .id("\(root.path)|\(asset.relativePath)|\(asset.fileIdentity ?? "")|\(asset.byteSize)|\(asset.modifiedAt.timeIntervalSince1970)")
                         } else if asset.kind == .animated {
                             AnimatedPreview(url: asset.fileURL(in: root), playing: state.moviePlaying, maxPixelSize: previewPixels(asset, area: geometry.size)) { image in
-                                ZoomableImageView(image: image, originalSize: pixelSize(asset, image: image), mode: state.zoomMode, multiplier: state.zoomScale, background: state.backgroundMode)
-                            }.id(asset.id)
+                                ZoomableImageView(image: image, originalSize: pixelSize(asset, image: image), mode: state.zoomMode, multiplier: state.zoomScale, background: state.backgroundMode, pageNavigation: pageNavigation, onPage: { state.moveSelection($0) })
+                            }.id("\(root.path)|\(asset.relativePath)|\(asset.fileIdentity ?? "")|\(asset.byteSize)|\(asset.modifiedAt.timeIntervalSince1970)")
                         } else if let loadedImage {
-                            ZoomableImageView(image: loadedImage, originalSize: pixelSize(asset, image: loadedImage), mode: state.zoomMode, multiplier: state.zoomScale, background: state.backgroundMode)
+                            ZoomableImageView(image: loadedImage, originalSize: pixelSize(asset, image: loadedImage), mode: state.zoomMode, multiplier: state.zoomScale, background: state.backgroundMode, pageNavigation: pageNavigation, onPage: { state.moveSelection($0) })
                         } else if failed {
                             VStack(spacing: 12) {
                                 Image(systemName: "doc.questionmark").font(.system(size: 34)).foregroundStyle(AppTheme.accent.opacity(0.6))
@@ -67,12 +71,19 @@ struct PreviewView: View {
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else { ProgressView("正在加载大图…").frame(maxWidth: .infinity, maxHeight: .infinity) }
                     }
-                    .task(id: "\(asset.id)-\(asset.modifiedAt.timeIntervalSince1970)-\(state.zoomMode)-\(previewPixels(asset, area: geometry.size))") {
+                    .task(id: "\(root.path)|\(asset.relativePath)|\(asset.fileIdentity ?? "")|\(asset.byteSize)|\(asset.modifiedAt.timeIntervalSince1970)|\(state.zoomMode)|\(previewPixels(asset, area: geometry.size))") {
                         loadedImage = nil; failed = false
-                        if asset.kind != .video && asset.kind != .animated {
+                        if asset.kind == .image || asset.kind == .other {
                             let image = await state.pipeline.preview(for: asset, root: root, maxPixelSize: previewPixels(asset, area: geometry.size))
                             if !Task.isCancelled { loadedImage = image; failed = image == nil }
                         }
+                    }
+                    .overlay {
+                        HStack {
+                            PreviewPageButton(direction: -1, enabled: currentIndex > 0) { state.moveSelection(-1) }
+                            Spacer(minLength: 30)
+                            PreviewPageButton(direction: 1, enabled: currentIndex < list.count - 1) { state.moveSelection(1) }
+                        }.padding(.horizontal, 14)
                     }
                 }.frame(minHeight: 240)
                 Rectangle().fill(AppTheme.border).frame(height: 1)
@@ -80,7 +91,7 @@ struct PreviewView: View {
                     if asset.kind == .video || asset.kind == .animated {
                         Button { state.moviePlaying.toggle() } label: { Label(state.moviePlaying ? "暂停" : "播放", systemImage: state.moviePlaying ? "pause.fill" : "play.fill") }
                     }
-                    if asset.kind != .video {
+                    if asset.kind != .video && asset.kind != .audio {
                         HStack(spacing: 4) {
                             Picker("缩放", selection: $state.zoomMode) {
                                 Text("适合窗口").tag("fit")
@@ -99,8 +110,8 @@ struct PreviewView: View {
                     }
                     Spacer()
                     HStack(spacing: 4) {
-                        if asset.kind != .video {
-                            Button { ReferencePanelController.shared.show(asset: asset, root: root, pipeline: state.pipeline) } label: { Label("参考小窗", systemImage: "pip") }.help("固定在其他窗口上方，便于对照")
+                        if asset.kind != .video && asset.kind != .audio {
+                            Button { ReferencePanelController.shared.show(state: state) } label: { Label("参考小窗", systemImage: "pip") }.help("固定在其他窗口上方，与主窗口同步翻看")
                         }
                         Button { state.showInspector.toggle() } label: {
                             Label("信息", systemImage: "sidebar.right").foregroundStyle(state.showInspector ? AppTheme.accent : AppTheme.text)
@@ -134,6 +145,32 @@ struct PreviewView: View {
     private func pixelSize(_ asset: AssetRecord, image: NSImage) -> CGSize { CGSize(width: asset.width.map(CGFloat.init) ?? image.size.width, height: asset.height.map(CGFloat.init) ?? image.size.height) }
 }
 
+struct PreviewPageButton: View {
+    let direction: Int
+    let enabled: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .frame(width: 38, height: 54)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(hovered ? 0.75 : 0.4)))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? hovered ? 1 : 0.87 : 0.22)
+        .onHover { hovered = $0 }
+        .help(direction < 0 ? "上一份（← / 向右滑）" : "下一份（→ / 向左滑）")
+        .accessibilityLabel(direction < 0 ? "上一份" : "下一份")
+    }
+}
+
 private struct PreviewChromeButtonStyle: ButtonStyle {
     var typeface = Typography.currentTypeface
     @Environment(\.isEnabled) private var isEnabled
@@ -155,8 +192,17 @@ private struct PreviewChromeButtonStyle: ButtonStyle {
 func assetSummary(_ asset: AssetRecord) -> String {
     var pieces = [(asset.filename as NSString).pathExtension.uppercased()]
     if let w = asset.width, let h = asset.height { pieces.append("\(w) × \(h)") }
+    if asset.kind == .audio, let duration = asset.duration, let value = mediaDurationText(duration) { pieces.append(value) }
     pieces.append(ByteCountFormatter.string(fromByteCount: asset.byteSize, countStyle: .file))
     return pieces.joined(separator: " · ")
+}
+
+func mediaDurationText(_ duration: Double) -> String? {
+    guard duration.isFinite, duration >= 0, duration < Double(Int.max / 2) else { return nil }
+    let seconds = Int(duration.rounded(.down))
+    let remainder = String(format: "%02d", seconds % 60)
+    if seconds >= 3600 { return "\(seconds / 3600):\(String(format: "%02d", (seconds / 60) % 60)):\(remainder)" }
+    return "\(seconds / 60):\(remainder)"
 }
 
 private struct Filmstrip: View {
@@ -182,29 +228,60 @@ private struct FilmstripCell: View {
     @State private var image: NSImage?
     @State private var isHovered = false
     var body: some View {
-        Button { state.select(asset.id); state.zoomScale = 1 } label: {
+        NativeLibraryDragSource(assetIDs: dragIDs, root: state.root, enabled: !state.isImporting && !state.isShowingFolderSheet,
+            accessibilityLabel: asset.filename,
+            onClick: { modifiers in state.selectAsset(asset.id, modifiers: modifiers); state.zoomScale = 1 },
+            menuProvider: contextMenu) {
             VStack(spacing: 5) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 7).fill(AppTheme.canvas)
                     if let image { Image(nsImage: image).resizable().scaledToFit().padding(4) }
-                    else { Image(systemName: asset.kind == .video ? "play.rectangle" : "photo").foregroundStyle(AppTheme.accent.opacity(0.45)) }
+                    else { Image(systemName: asset.kind == .audio ? "music.note" : asset.kind == .video ? "play.rectangle" : "photo").foregroundStyle(AppTheme.accent.opacity(0.45)) }
                 }.frame(width: 110, height: 64)
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(state.selectedID == asset.id ? AppTheme.accent : isHovered ? AppTheme.accent.opacity(0.25) : AppTheme.border, lineWidth: state.selectedID == asset.id ? 1.5 : 1))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(isSelected ? AppTheme.accent : isHovered ? AppTheme.accent.opacity(0.25) : AppTheme.border, lineWidth: isSelected ? 1.5 : 1))
                     .shadow(color: .black.opacity(0.035), radius: 3, x: 0, y: 1)
                 Text(asset.filename)
                     .font(Typography.font(12))
-                    .foregroundStyle(state.selectedID == asset.id ? AppTheme.accent : AppTheme.text)
+                    .foregroundStyle(isSelected ? AppTheme.accent : AppTheme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(width: 110, alignment: .leading)
             }
-        }.buttonStyle(.plain).help(asset.filename)
+        }.frame(width: 110, height: 88).help(asset.filename)
             .onHover { isHovered = $0 }
-            .task(id: "\(asset.id)-\(asset.modifiedAt.timeIntervalSince1970)") {
+            .task(id: "\(state.root?.path ?? "")|\(asset.relativePath)|\(asset.modifiedAt.timeIntervalSince1970)") {
                 guard let root = state.root else { return }
                 let loaded = await state.pipeline.thumbnail(for: asset, root: root, pixelSize: 160)
                 if !Task.isCancelled { image = loaded }
             }
+    }
+
+    private var isSelected: Bool { state.selectedIDs.contains(asset.id) }
+    private var dragIDs: [String] {
+        isSelected ? state.visibleAssets.filter { state.selectedIDs.contains($0.id) }.map(\.id) : [asset.id]
+    }
+    private func contextMenu() -> NSMenu? {
+        if !isSelected { state.selectAsset(asset.id) }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func action(_ title: String, symbol: String, _ handler: @escaping () -> Void) {
+            let item = ClosureMenuItem(title: title, handler: handler)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        if state.scope == "trash" {
+            action("恢复所选素材", symbol: "arrow.uturn.backward") {
+                let ids = state.visibleAssets.filter { state.selectedIDs.contains($0.id) }.map(\.id)
+                for id in ids { state.restoreTrash(id) }
+            }
+        } else {
+            action("复制所选素材", symbol: "doc.on.doc") { state.copySelectedFiles(respectingTextFocus: false) }
+            action(asset.favorite ? "取消收藏" : "收藏", symbol: "heart") { state.toggleFavorite(asset.id) }
+            action("在 Finder 中显示", symbol: "folder") { state.reveal(asset) }
+            menu.addItem(.separator())
+            action("删除所选素材（移入回收站）", symbol: "trash") { state.deleteSelectedFiles(respectingTextFocus: false) }
+        }
+        return menu
     }
 }
 
@@ -214,6 +291,8 @@ struct ZoomableImageView: NSViewRepresentable {
     var mode: String
     var multiplier: CGFloat
     var background: String
+    var pageNavigation: LocalPageSwipeNavigation? = nil
+    var onPage: ((Int) -> Void)? = nil
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = AdaptivePreviewScrollView()
@@ -233,6 +312,8 @@ struct ZoomableImageView: NSViewRepresentable {
         let scale = scroll.window?.backingScaleFactor ?? 2
         let base = NSSize(width: max(1, originalSize.width / scale), height: max(1, originalSize.height / scale))
         scroll.assetImageView.image = image
+        scroll.pageNavigation = pageNavigation
+        scroll.onPage = onPage
         scroll.configure(base: base, mode: mode, multiplier: multiplier)
         (scroll.contentView as? CenteringClipView)?.backgroundMode = background
         scroll.contentView.needsDisplay = true
@@ -241,6 +322,9 @@ struct ZoomableImageView: NSViewRepresentable {
 
 final class AdaptivePreviewScrollView: NSScrollView {
     let assetImageView = PannableImageView()
+    var pageNavigation: LocalPageSwipeNavigation?
+    var onPage: ((Int) -> Void)?
+    private var isMagnifying = false
     private var baseSize = NSSize.zero
     private var requestedMode = "fit"
     private var requestedMultiplier: CGFloat = 1
@@ -260,6 +344,39 @@ final class AdaptivePreviewScrollView: NSScrollView {
     }
 
     override func layout() { super.layout(); applySizing() }
+
+    private var allowsPageGesture: Bool {
+        guard pageNavigation != nil, onPage != nil, !isMagnifying, !LibraryDragSession.nativeActive,
+              NSEvent.pressedMouseButtons == 0, let documentView else { return false }
+        return documentView.frame.width <= contentView.bounds.width + 1
+    }
+
+    override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool {
+        axis == .horizontal && allowsPageGesture
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if let decision = pageNavigation?.handleScroll(event, enabled: allowsPageGesture), decision.handled {
+            if let offset = decision.offset { onPage?(offset) }
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+
+    override func swipe(with event: NSEvent) {
+        if let decision = pageNavigation?.handleSwipe(event, enabled: allowsPageGesture), decision.handled {
+            if let offset = decision.offset { onPage?(offset) }
+            return
+        }
+        super.swipe(with: event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        isMagnifying = true
+        pageNavigation?.cancelCurrentGesture(at: event.timestamp)
+        super.magnify(with: event)
+        if event.phase.isEmpty || event.phase.contains(.ended) || event.phase.contains(.cancelled) { isMagnifying = false }
+    }
 
     private func applySizing() {
         let visible = contentSize
@@ -317,9 +434,13 @@ final class PannableImageView: NSImageView {
 private struct MoviePreview: NSViewRepresentable {
     let url: URL
     @Binding var playing: Bool
+    let pageNavigation: LocalPageSwipeNavigation
+    let onPage: (Int) -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = PagingPlayerView()
+        view.pageNavigation = pageNavigation
+        view.onPage = onPage
         view.controlsStyle = .floating
         view.showsFullScreenToggleButton = true
         view.showsSharingServiceButton = false
@@ -332,6 +453,7 @@ private struct MoviePreview: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: AVPlayerView, context: Context) {
+        if let paging = view as? PagingPlayerView { paging.pageNavigation = pageNavigation; paging.onPage = onPage }
         if context.coordinator.url != url {
             view.player?.pause()
             view.player?.replaceCurrentItem(with: AVPlayerItem(url: url))
@@ -352,6 +474,27 @@ private struct MoviePreview: NSViewRepresentable {
     final class Coordinator {
         var url: URL?
         var playing = false
+    }
+}
+
+final class PagingPlayerView: AVPlayerView {
+    var pageNavigation: LocalPageSwipeNavigation?
+    var onPage: ((Int) -> Void)?
+    private var allowsPageGesture: Bool { pageNavigation != nil && onPage != nil && !LibraryDragSession.nativeActive && NSEvent.pressedMouseButtons == 0 }
+    override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool { axis == .horizontal && allowsPageGesture }
+    override func scrollWheel(with event: NSEvent) {
+        if let decision = pageNavigation?.handleScroll(event, enabled: allowsPageGesture), decision.handled {
+            if let offset = decision.offset { onPage?(offset) }
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+    override func swipe(with event: NSEvent) {
+        if let decision = pageNavigation?.handleSwipe(event, enabled: allowsPageGesture), decision.handled {
+            if let offset = decision.offset { onPage?(offset) }
+            return
+        }
+        super.swipe(with: event)
     }
 }
 

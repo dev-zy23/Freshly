@@ -18,7 +18,7 @@ struct GalleryView: NSViewRepresentable {
     init(state: LibraryState, records: [AssetRecord]) {
         self.state = state
         self.records = records
-        updateKey = "\(state.contentRevision)|\(state.scope)|\(state.query)|\(state.typeFilter)|\(state.sortOrder)|\(state.selectedID ?? "")|\(state.thumbnailSize)|\(state.interfaceTypeface)"
+        updateKey = "\(state.contentRevision)|\(state.scope)|\(state.query)|\(state.typeFilter)|\(state.sortOrder)|\(state.selectedIDs.sorted().joined(separator: ","))|\(state.thumbnailSize)|\(state.interfaceTypeface)|\(LibraryDragSession.nativeActive)"
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(state: state) }
@@ -32,7 +32,9 @@ struct GalleryView: NSViewRepresentable {
         let collection = AssetCollectionView()
         collection.backgroundColors = [AppTheme.nsCanvas]
         collection.isSelectable = true
-        collection.allowsMultipleSelection = false
+        collection.allowsMultipleSelection = true
+        collection.setDraggingSourceOperationMask(.move, forLocal: true)
+        collection.setDraggingSourceOperationMask([], forLocal: false)
         let layout = AdaptiveGalleryLayout()
         layout.minimumInteritemSpacing = 18
         layout.minimumLineSpacing = 22
@@ -42,6 +44,7 @@ struct GalleryView: NSViewRepresentable {
         collection.dataSource = context.coordinator
         collection.delegate = context.coordinator
         collection.menuProvider = { [weak coordinator = context.coordinator] point in coordinator?.menu(at: point) }
+        collection.openProvider = { [weak coordinator = context.coordinator] point in coordinator?.open(at: point) }
         scroll.documentView = collection
         context.coordinator.collection = collection
         context.coordinator.attach(to: scroll)
@@ -51,6 +54,8 @@ struct GalleryView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.state = state
+        // Keep the drag source's snapshot and views alive until AppKit ends tracking.
+        if coordinator.dragInProgress { coordinator.refreshAfterDrag = true; return }
         let signature = "\(state.root?.path ?? "")|\(state.contentRevision)|\(state.scope)|\(state.query)|\(state.typeFilter)|\(state.sortOrder)|\(state.interfaceTypeface)"
         let scopeChanged = coordinator.preparePosition(root: state.root, scope: state.scope)
         // Array equality has a shared-storage fast path, and also catches the subsequent update
@@ -73,10 +78,15 @@ struct GalleryView: NSViewRepresentable {
             coordinator.signature = signature
             coordinator.collection?.reloadData()
         }
-        if let selectedID = state.selectedID, let index = records.firstIndex(where: { $0.id == selectedID }) {
-            coordinator.suppressSelection = true
-            coordinator.collection?.selectionIndexPaths = [IndexPath(item: index, section: 0)]
-            coordinator.suppressSelection = false
+        if let collection = coordinator.collection {
+            let selection = Set(records.enumerated().compactMap { index, record in
+                state.selectedIDs.contains(record.id) ? IndexPath(item: index, section: 0) : nil
+            })
+            if collection.selectionIndexPaths != selection {
+                coordinator.suppressSelection = true
+                collection.selectionIndexPaths = selection
+                coordinator.suppressSelection = false
+            }
         }
         if scopeChanged || coordinator.needsPositionRestore { coordinator.restorePositionAfterLayout() }
     }
@@ -93,6 +103,9 @@ struct GalleryView: NSViewRepresentable {
         var scope = ""
         var positions: [String: NSPoint] = [:]
         var suppressSelection = false
+        var dragInProgress = false
+        var refreshAfterDrag = false
+        private var selectionUpdateScheduled = false
         private weak var scroll: NSScrollView?
         private var boundsObserver: NSObjectProtocol?
         private var positionKey: String?
@@ -242,41 +255,108 @@ struct GalleryView: NSViewRepresentable {
             return item
         }
         func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-            guard !suppressSelection, let path = indexPaths.first, records.indices.contains(path.item) else { return }
-            state.select(records[path.item].id)
+            publishSelectionSoon()
+        }
+        func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { publishSelectionSoon() }
+        private func publishSelectionSoon() {
+            guard !suppressSelection, !selectionUpdateScheduled else { return }
+            selectionUpdateScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.selectionUpdateScheduled = false
+                guard !self.suppressSelection, let collection = self.collection else { return }
+                let paths = collection.selectionIndexPaths.filter { self.records.indices.contains($0.item) }
+                let ids = Set(paths.map { self.records[$0.item].id })
+                let clicked = NSApp.currentEvent.flatMap { collection.indexPathForItem(at: collection.convert($0.locationInWindow, from: nil)) }
+                let focused = clicked.flatMap { paths.contains($0) ? self.records[$0.item].id : nil }
+                    ?? self.state.selectedID.flatMap { ids.contains($0) ? $0 : nil }
+                    ?? paths.sorted().last.map { self.records[$0.item].id }
+                self.state.setSelectedAssets(ids, focusedID: focused)
+            }
         }
         func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? GalleryItem)?.cancelLoad() }
+        func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
+            state.root != nil && !state.isImporting && !state.isShowingFolderSheet && !indexPaths.isEmpty
+                && indexPaths.allSatisfy { records.indices.contains($0.item) }
+        }
+        func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+            guard let root = state.root, records.indices.contains(indexPath.item), !state.isImporting, !state.isShowingFolderSheet else { return nil }
+            return LibraryDragPayload(assetID: records[indexPath.item].id, root: root).pasteboardWriter()
+        }
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+            dragInProgress = true
+            LibraryDragSession.begin(session)
+            session.animatesToStartingPositionsOnCancelOrFail = true
+        }
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+            dragInProgress = false
+            LibraryDragSession.end(session)
+            if refreshAfterDrag {
+                refreshAfterDrag = false
+                DispatchQueue.main.async { [weak self] in self?.state.objectWillChange.send() }
+            }
+        }
+        func open(at point: NSPoint) {
+            guard !dragInProgress, let collection, let index = collection.indexPathForItem(at: point)?.item,
+                  records.indices.contains(index) else { return }
+            state.select(records[index].id, preview: true)
+        }
         func menu(at point: NSPoint) -> NSMenu? {
-            guard let collection, let index = collection.indexPathForItem(at: point)?.item, records.indices.contains(index) else { return nil }
-            let asset = records[index]
             let menu = NSMenu()
-            func action(_ title: String, symbol: String? = nil, _ handler: @escaping () -> Void) {
+            func action(_ title: String, symbol: String? = nil, key: String = "", enabled: Bool = true, _ handler: @escaping () -> Void) {
                 let item = ClosureMenuItem(title: title, handler: handler)
+                item.keyEquivalent = key
+                item.isEnabled = enabled
                 if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
                 menu.addItem(item)
             }
-            action("打开大图", symbol: "arrow.up.left.and.arrow.down.right") { [weak self] in self?.state.select(asset.id, preview: true) }
-            if state.scope == "trash" {
-                action("恢复素材", symbol: "arrow.uturn.backward") { [weak self] in self?.state.restoreTrash(asset.id) }
-            } else {
-                action(asset.favorite ? "取消收藏" : "收藏", symbol: "heart") { [weak self] in self?.state.toggleFavorite(asset.id) }
-                action("复制原文件", symbol: "doc.on.doc") { [weak self] in self?.state.copyFile(asset) }
-                action("在 Finder 中显示", symbol: "folder") { [weak self] in self?.state.reveal(asset) }
-                if !state.collections.isEmpty {
-                    let entry = NSMenuItem(title: "加入项目图册", action: nil, keyEquivalent: "")
-                    let submenu = NSMenu()
-                    for group in state.collections {
-                        let item = ClosureMenuItem(title: group.name) { [weak self] in self?.state.toggleCollection(assetID: asset.id, collectionID: group.id) }
-                        item.state = asset.collectionIDs.contains(group.id) ? .on : .off
-                        submenu.addItem(item)
+            menu.autoenablesItems = false
+            let asset: AssetRecord?
+            if let collection, let index = collection.indexPathForItem(at: point)?.item, records.indices.contains(index) {
+                asset = records[index]
+            } else { asset = nil }
+            if let asset {
+                if !state.selectedIDs.contains(asset.id) {
+                    state.setSelectedAssets([asset.id], focusedID: asset.id)
+                    if let collection, let index = records.firstIndex(where: { $0.id == asset.id }) {
+                        suppressSelection = true
+                        collection.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+                        suppressSelection = false
                     }
-                    entry.submenu = submenu; menu.addItem(entry)
                 }
-                if asset.inInbox { action("标记为已整理", symbol: "checkmark") { [weak self] in self?.state.updateAsset(asset.id) { $0.inInbox = false } } }
-                menu.addItem(.separator())
-                action("移入回收站", symbol: "trash") { [weak self] in self?.state.moveToTrash(asset) }
+                collection?.window?.makeFirstResponder(collection)
+                let selected = records.filter { state.selectedIDs.contains($0.id) }
+                if selected.count == 1 {
+                    action(asset.kind == .audio ? "播放音乐" : "打开大图", symbol: asset.kind == .audio ? "play.fill" : "arrow.up.left.and.arrow.down.right") { [weak self] in self?.state.select(asset.id, preview: true) }
+                }
+                if state.scope == "trash" {
+                    action(selected.count > 1 ? "恢复 \(selected.count) 项素材" : "恢复素材", symbol: "arrow.uturn.backward") { [weak self] in
+                        selected.forEach { self?.state.restoreTrash($0.id) }
+                    }
+                } else {
+                    action(selected.count > 1 ? "复制 \(selected.count) 项素材" : "复制", symbol: "doc.on.doc", key: "c") { [weak self] in
+                        self?.state.copySelectedFiles(respectingTextFocus: false)
+                    }
+                    menu.addItem(.separator())
+                    let shouldFavorite = selected.contains { !$0.favorite }
+                    action(shouldFavorite ? "收藏所选素材" : "取消收藏", symbol: "heart") { [weak self] in
+                        selected.forEach { record in self?.state.updateAsset(record.id) { $0.favorite = shouldFavorite } }
+                    }
+                    if selected.count == 1 {
+                        action("在 Finder 中显示", symbol: "folder") { [weak self] in self?.state.reveal(asset) }
+                    }
+                    menu.addItem(.separator())
+                    action(selected.count > 1 ? "删除 \(selected.count) 项素材" : "删除（移入回收站）", symbol: "trash", key: "\u{8}", enabled: state.canDeleteSelectedFile) { [weak self] in
+                        self?.state.deleteSelectedFiles(respectingTextFocus: false)
+                    }
+                }
+            } else if state.scope != "trash" {
+                action("粘贴", symbol: "doc.on.clipboard", key: "v", enabled: state.canPasteFiles) { [weak self] in
+                    self?.state.pasteFromClipboard(respectingTextFocus: false)
+                }
             }
-            return menu
+
+            return menu.items.isEmpty ? nil : menu
         }
     }
 }
@@ -294,7 +374,15 @@ final class ClosureMenuItem: NSMenuItem {
 
 final class AssetCollectionView: NSCollectionView {
     var menuProvider: ((NSPoint) -> NSMenu?)?
+    var openProvider: ((NSPoint) -> Void)?
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?(convert(event.locationInWindow, from: nil)) }
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if event.clickCount == 2 && event.modifierFlags.intersection([.command, .shift, .control]).isEmpty {
+            openProvider?(convert(event.locationInWindow, from: nil))
+        }
+    }
+    override func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 }
 
 final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
@@ -316,7 +404,7 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
     }
 }
 
-@MainActor final class GalleryItem: NSCollectionViewItem, NSGestureRecognizerDelegate {
+@MainActor final class GalleryItem: NSCollectionViewItem {
     private var imageViewAsset = NSImageView()
     private var nameLabel = NSTextField(labelWithString: "")
     private var detailLabel = NSTextField(labelWithString: "")
@@ -339,10 +427,6 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         }
         view = container
         view.wantsLayer = true
-        let click = NSClickGestureRecognizer(target: self, action: #selector(openAsset))
-        click.numberOfClicksRequired = 1
-        click.delegate = self
-        view.addGestureRecognizer(click)
         imageBox.wantsLayer = true
         imageBox.layer?.backgroundColor = AppTheme.nsCanvas.cgColor
         imageBox.layer?.cornerRadius = 10
@@ -372,6 +456,9 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(nameLabel); view.addSubview(detailLabel)
+        // Supply AppKit's drag image with the same thumbnail and filename shown in the card.
+        imageView = imageViewAsset
+        textField = nameLabel
         favorite.bezelStyle = .inline
         favorite.isBordered = false
         favorite.wantsLayer = true
@@ -432,19 +519,21 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         loadTask?.cancel(); assetID = asset.id
         favoriteHandler = onFavorite
         activationHandler = onOpen
-        view.setAccessibilityLabel("查看大图：\(asset.filename)")
+        view.setAccessibilityLabel("\(asset.kind == .audio ? "播放音乐" : "查看大图")：\(asset.filename)")
         nameLabel.font = Typography.nsFont(13)
         detailLabel.font = Typography.nsFont(12)
         nameLabel.stringValue = asset.filename
         nameLabel.toolTip = asset.filename
         updateNameHeight()
-        let size = asset.width.flatMap { w in asset.height.map { "\(w) × \($0)" } } ?? ByteCountFormatter.string(fromByteCount: asset.byteSize, countStyle: .file)
+        let size = (asset.kind == .audio ? asset.duration.flatMap(mediaDurationText) : nil)
+            ?? asset.width.flatMap { w in asset.height.map { "\(w) × \($0)" } }
+            ?? ByteCountFormatter.string(fromByteCount: asset.byteSize, countStyle: .file)
         detailLabel.stringValue = "\((asset.filename as NSString).pathExtension.uppercased()) · \(size)"
         favorite.image = NSImage(systemSymbolName: asset.favorite ? "heart.fill" : "heart", accessibilityDescription: asset.favorite ? "取消收藏" : "收藏")
         favorite.contentTintColor = asset.favorite ? AppTheme.nsAccent : NSColor(AppTheme.secondary)
         favorite.toolTip = asset.favorite ? "取消收藏" : "收藏"
         isFavorite = asset.favorite
-        imageViewAsset.image = NSImage(systemSymbolName: asset.kind == .video ? "play.rectangle" : "photo", accessibilityDescription: nil)
+        imageViewAsset.image = NSImage(systemSymbolName: asset.kind == .audio ? "music.note" : asset.kind == .video ? "play.rectangle" : "photo", accessibilityDescription: nil)
         imageViewAsset.contentTintColor = AppTheme.nsAccent.withAlphaComponent(0.48)
         updateSelection()
         guard let root else { return }
@@ -456,10 +545,6 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         }
     }
     @objc private func toggleFavorite() { favoriteHandler?() }
-    @objc private func openAsset() { activationHandler?() }
-    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        favorite.isHidden || !favorite.frame.contains(imageBox.convert(event.locationInWindow, from: nil))
-    }
     func cancelLoad() { loadTask?.cancel() }
     override func prepareForReuse() { super.prepareForReuse(); loadTask?.cancel(); assetID = nil; imageViewAsset.image = nil; favoriteHandler = nil; activationHandler = nil; isHovered = false; isFavorite = false; favorite.isHidden = true }
     deinit { loadTask?.cancel() }

@@ -26,24 +26,7 @@ struct VisualLibraryApp: App {
                 .onAppear { delegate.state = state; delegate.installKeys(); NSApp.activate(ignoringOtherApps: true) }
         }.defaultSize(width: 1180, height: 810)
             .windowStyle(.titleBar)
-            .commands {
-                CommandGroup(after: .newItem) {
-                    Button("收集文件或文件夹…") { state.chooseImport() }.keyboardShortcut("o")
-                    Button("选择素材库…") { state.chooseLibrary() }.keyboardShortcut("o", modifiers: [.command, .shift])
-                    Button("新建项目文件夹…") { state.projectFolderRequested = true }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(state.root == nil)
-                    Button("新建参考图册…") { state.collectionRequested = true }.keyboardShortcut("n", modifiers: [.command, .option]).disabled(state.root == nil)
-                    Button("重命名当前项目…") { if let name = state.selectedProjectFolder { state.requestProjectRename(name) } }
-                        .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(state.selectedProjectFolder == nil || state.isImporting)
-                }
-                CommandGroup(after: .pasteboard) {
-                    Button("粘贴图片或文件到收集箱") { state.pasteFromClipboard() }.keyboardShortcut("v", modifiers: [.command, .shift]).disabled(state.root == nil)
-                }
-                CommandGroup(after: .toolbar) {
-                    Button("搜索素材") { state.searchRequested = true }.keyboardShortcut("f")
-                    Button("刷新素材库") { state.refresh() }.keyboardShortcut("r")
-                    Button("打开收集箱") { state.showInbox() }.keyboardShortcut("i", modifiers: [.command, .shift])
-                }
-            }
+            .commands { LibraryCommands(state: state) }
     }
 
     private static func emit(_ object: [String: Any], code: Int32 = 0) -> Never {
@@ -84,7 +67,7 @@ struct VisualLibraryApp: App {
     }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     weak var state: LibraryState?
     private var keyMonitor: Any?
     private var pressureSource: DispatchSourceMemoryPressure?
@@ -103,6 +86,20 @@ struct VisualLibraryApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }; pressureSource?.cancel() }
 
+    // Standard Edit commands follow the responder chain, so text fields retain native editing.
+    @objc func copy(_ sender: Any?) { state?.copySelectedFiles() }
+    @objc func paste(_ sender: Any?) { state?.pasteFromClipboard() }
+    @objc func delete(_ sender: Any?) { state?.deleteSelectedFiles() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(copy(_:)): return state?.canCopySelectedFile == true
+        case #selector(paste(_:)): return state?.canPasteFiles == true
+        case #selector(delete(_:)): return state?.canDeleteSelectedFile == true
+        default: return true
+        }
+    }
+
     func installKeys() {
         for window in NSApp.windows where !(window is NSPanel) {
             window.backgroundColor = AppTheme.nsCanvas
@@ -111,11 +108,20 @@ struct VisualLibraryApp: App {
         }
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let state = self.state, NSApp.modalWindow == nil, !(NSApp.keyWindow is NSPanel) else { return event }
+            guard let self, let state = self.state, NSApp.modalWindow == nil, !state.isShowingFolderSheet else { return event }
+            // AppKit owns cancellation while a native drag is tracking. Never remove
+            // its source view in response to Escape or an editing/navigation key.
+            if LibraryDragSession.nativeActive { return event }
+            let isReference = NSApp.keyWindow?.identifier?.rawValue == "reference"
+            if NSApp.keyWindow is NSPanel && !isReference { return event }
             let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
             let command = event.modifierFlags.contains(.command)
             let editing = NSApp.keyWindow?.firstResponder is NSTextView
             if editing { return event }
+            if command && characters == "a" { state.selectAllAssets(); return nil }
+            if command && characters == "c" { state.copySelectedFile(); return nil }
+            if command && event.keyCode == 51 { state.deleteSelectedFile(); return nil }
+            if !command && event.keyCode == 51 { state.deleteSelectedFile(); return nil }
             if command && characters == "v" && !event.modifierFlags.contains(.shift) { state.pasteFromClipboard(); return nil }
             if command && characters == "f" { state.searchRequested = true; return nil }
             if command && (characters == "+" || characters == "=") && state.isPreviewing { state.zoomScale = min(8, state.zoomScale * 1.25); return nil }
@@ -123,10 +129,15 @@ struct VisualLibraryApp: App {
             if command && characters == "0" && state.isPreviewing { state.zoomMode = "fit"; state.zoomScale = 1; return nil }
             if command { return event }
             switch event.keyCode {
-            case 49: state.togglePreview(); return nil
-            case 53: if state.isPreviewing { state.isPreviewing = false; return nil }
-            case 123: state.moveSelection(-1); return nil
-            case 124: state.moveSelection(1); return nil
+            case 49:
+                if state.isPreviewing && state.selectedAsset?.kind == .audio { state.moviePlaying.toggle() }
+                else { state.togglePreview() }
+                return nil
+            case 53: if state.isPreviewing && !isReference { state.isPreviewing = false; return nil }
+            case 123, 124:
+                guard state.isPreviewing || isReference else { return event }
+                state.moveSelection(event.keyCode == 123 ? -1 : 1, extendingSelection: event.modifierFlags.contains(.shift))
+                return nil
             default: break
             }
             if characters == "f", let asset = state.selectedAsset, state.scope != "trash" { state.toggleFavorite(asset.id); return nil }

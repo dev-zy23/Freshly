@@ -8,6 +8,7 @@ public enum MediaKind: String, Codable, CaseIterable, Hashable, Sendable {
     case image
     case animated
     case video
+    case audio
     case other
 
     public var displayName: String {
@@ -15,6 +16,7 @@ public enum MediaKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .image: return "图片"
         case .animated: return "动图"
         case .video: return "视频"
+        case .audio: return "音乐"
         case .other: return "其他"
         }
     }
@@ -34,6 +36,7 @@ public struct AssetRecord: Identifiable, Codable, Hashable, Sendable {
     public var tags: [String]
     public var note: String
     public var collectionIDs: [String]
+    /// Legacy persisted field; inbox membership is determined by the original file's path.
     public var inInbox: Bool
     /// Local volume + inode identity, used only for unambiguous same-volume renames.
     public var fileIdentity: String?
@@ -74,6 +77,10 @@ public struct AssetRecord: Identifiable, Codable, Hashable, Sendable {
 
     public func fileURL(in root: URL) -> URL {
         root.appendingPathComponent(relativePath)
+    }
+
+    public var isInInboxFolder: Bool {
+        relativePath.hasPrefix(LibraryLayout.inboxDirectoryName + "/")
     }
 }
 

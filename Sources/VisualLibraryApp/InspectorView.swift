@@ -10,6 +10,8 @@ struct InspectorView: View {
     @ObservedObject var state: LibraryState
     @State private var tagsDraft = ""
     @State private var noteDraft = ""
+    @State private var imageMetadata: ImageMetadata?
+    @State private var audioMetadata: AudioMetadata?
     private let brand = AppTheme.accent
 
     var body: some View {
@@ -40,6 +42,24 @@ struct InspectorView: View {
                 selectedContent(asset)
                     .onAppear { loadDrafts(asset) }
                     .onChange(of: asset.id) { _, _ in loadDrafts(asset) }
+                    .task(id: "\(state.root?.path ?? "")|\(asset.relativePath)|\(asset.fileIdentity ?? "")|\(asset.byteSize)|\(asset.modifiedAt.timeIntervalSince1970)") {
+                        imageMetadata = nil
+                        audioMetadata = nil
+                        guard let root = state.root else { return }
+                        if asset.kind == .audio {
+                            let loaded = await AudioMetadataStore.shared.metadata(for: asset.fileURL(in: root))
+                            if !Task.isCancelled {
+                                audioMetadata = loaded
+                                if state.root?.standardizedFileURL == root.standardizedFileURL, let value = audioMetadata?.duration {
+                                    state.updateMediaDuration(asset.id, duration: value)
+                                }
+                            }
+                            return
+                        }
+                        guard asset.kind != .video else { return }
+                        let loaded = await ImageMetadataStore.shared.metadata(for: asset.fileURL(in: root))
+                        if !Task.isCancelled { imageMetadata = loaded }
+                    }
             } else {
                 Spacer()
                 VStack(spacing: 12) {
@@ -69,10 +89,10 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header(asset)
                     metadata(asset)
+                    if let imageMetadata { shootingMetadata(imageMetadata) }
+                    if let audioMetadata { musicMetadata(audioMetadata) }
                     tagsEditor(asset)
                     noteEditor(asset)
-                    Divider().overlay(AppTheme.border)
-                    collectionsEditor(asset)
                 }
                 .padding(20)
             }
@@ -116,16 +136,15 @@ struct InspectorView: View {
         VStack(alignment: .leading, spacing: 10) {
             metadataRow("格式", value: fileExtension(asset))
             metadataRow("大小", value: ByteCountFormatter.string(fromByteCount: asset.byteSize, countStyle: .file))
-            metadataRow("尺寸", value: dimensions(asset))
-            if let duration = asset.duration, duration.isFinite, duration >= 0 {
-                let seconds = Int(duration.rounded())
-                metadataRow("时长", value: String(format: "%d:%02d", seconds / 60, seconds % 60))
+            if asset.kind != .audio { metadataRow("尺寸", value: dimensions(asset)) }
+            if let duration = asset.duration ?? audioMetadata?.duration, let value = mediaDurationText(duration) {
+                metadataRow("时长", value: value)
             }
             metadataRow("修改", value: asset.modifiedAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute()))
             Divider().overlay(AppTheme.border)
                 .padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 6) {
-                Text("位置").font(Typography.font(12)).foregroundStyle(AppTheme.secondary)
+                Text("文件路径").font(Typography.font(12)).foregroundStyle(AppTheme.secondary)
                 Text(asset.relativePath)
                     .font(Typography.font(12))
                     .foregroundStyle(AppTheme.secondary)
@@ -140,14 +159,63 @@ struct InspectorView: View {
         .background(AppTheme.subtle, in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private func shootingMetadata(_ metadata: ImageMetadata) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("拍摄信息").font(Typography.font(13, weight: .medium))
+            VStack(alignment: .leading, spacing: 10) {
+                if let value = metadata.capturedAt { metadataRow("拍摄时间", value: value) }
+                if let value = metadata.camera { metadataRow("相机", value: value) }
+                if let value = metadata.lens { metadataRow("镜头", value: value) }
+                if let value = metadata.exposure { metadataRow("快门", value: value) }
+                if let value = metadata.aperture { metadataRow("光圈", value: value) }
+                if let value = metadata.iso { metadataRow("ISO", value: value) }
+                if let value = metadata.focalLength { metadataRow("焦距", value: value) }
+                if let value = metadata.location { metadataRow("拍摄地点", value: value) }
+                if let latitude = metadata.latitude, let longitude = metadata.longitude {
+                    metadataRow("坐标", value: String(format: "纬度 %.6f°\n经度 %.6f°", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude))
+                }
+                if let value = metadata.altitude { metadataRow("海拔", value: value) }
+                if metadata.location == nil && metadata.coordinates == nil {
+                    Text("文件未包含拍摄地点")
+                        .font(Typography.font(12)).foregroundStyle(AppTheme.secondary)
+                }
+                if let value = metadata.colorProfile { metadataRow("色彩", value: value) }
+                if let value = metadata.bitDepth { metadataRow("位深", value: value) }
+                if let value = metadata.software { metadataRow("软件", value: value) }
+                if let value = metadata.creator { metadataRow("作者", value: value) }
+                if let value = metadata.copyright { metadataRow("版权", value: value) }
+                if let value = metadata.imageDescription { metadataRow("描述", value: value) }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.subtle, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private func musicMetadata(_ metadata: AudioMetadata) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("音乐信息").font(Typography.font(13, weight: .medium))
+            VStack(alignment: .leading, spacing: 10) {
+                if let value = metadata.title { metadataRow("曲名", value: value) }
+                if let value = metadata.artist { metadataRow("艺人", value: value) }
+                if let value = metadata.album { metadataRow("专辑", value: value) }
+                if metadata.title == nil && metadata.artist == nil && metadata.album == nil {
+                    Text("文件未包含曲名、艺人或专辑信息")
+                        .font(Typography.font(12)).foregroundStyle(AppTheme.secondary)
+                }
+            }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.subtle, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
     private func metadataRow(_ label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
                 .foregroundStyle(AppTheme.secondary)
-                .frame(width: 30, alignment: .leading)
+                .frame(width: 50, alignment: .leading)
             Text(value)
                 .textSelection(.enabled)
-                .lineLimit(2)
+                .lineLimit(4)
                 .truncationMode(.middle)
                 .help(value)
             Spacer(minLength: 0)
@@ -200,51 +268,6 @@ struct InspectorView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AppTheme.border))
                 .disabled(state.scope == "trash")
                 .accessibilityLabel("素材使用备注")
-        }
-    }
-
-    private func collectionsEditor(_ asset: AssetRecord) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("参考图册").font(Typography.font(13, weight: .medium))
-                Spacer()
-                Button { state.collectionRequested = true } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .disabled(state.scope == "trash" || state.root == nil)
-                .help("新建图册")
-                .accessibilityLabel("新建图册")
-            }
-            if state.collections.isEmpty {
-                Text("建一本图册，整理灵感与参考素材。")
-                    .font(Typography.font(12))
-                    .foregroundStyle(AppTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(state.collections) { collection in
-                Toggle(collection.name, isOn: Binding(
-                    get: { asset.collectionIDs.contains(collection.id) },
-                    set: { value in
-                        if value != asset.collectionIDs.contains(collection.id) {
-                            state.toggleCollection(assetID: asset.id, collectionID: collection.id)
-                        }
-                    }
-                ))
-                .toggleStyle(.checkbox)
-                .font(Typography.font(13))
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .help(collection.name)
-                .tint(brand)
-                .disabled(state.scope == "trash")
-            }
-            if state.scope == "trash" {
-                Text("恢复素材后可继续修改标签、备注和图册。")
-                    .font(Typography.font(12))
-                    .foregroundStyle(AppTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
@@ -319,6 +342,7 @@ struct InspectorView: View {
         case .image: return "photo"
         case .animated: return "play.square.stack"
         case .video: return "video"
+        case .audio: return "music.note"
         case .other: return "doc"
         }
     }

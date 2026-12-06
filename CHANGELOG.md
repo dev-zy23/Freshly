@@ -1,5 +1,56 @@
 # Changelog
 
+Versions 0.1.1–0.1.3 were local development iterations. Their accumulated source changes are first committed with 0.2.0; the entries below document those iterations, rather than separate historical source snapshots.
+
+## 0.2.0 — 2026-12-07
+
+Local music collection and playback (build 7).
+
+- Add a Music media kind and filter for MP3, M4A/M4B, AAC, WAV, AIFF, FLAC, and CAF, subject to system decoding support.
+- Discover audio in existing library folders without relocating originals or decoding every track during scans.
+- Reuse portfolio folders, favorites, clipboard import, multiple selection, drag moves, and recoverable deletion for audio.
+- Add local playback with pause, seeking, volume, and cleanup when switching media or leaving the preview.
+- Use Space or `P` to play or pause within the music preview; keep Space opening previews from the gallery and Escape returning to the gallery.
+- Read embedded track information and artwork on demand with bounded caching; do not fetch covers or other data from a network.
+- Add a short, quiet synthetic WAV to the isolated UI-check fixtures for playback acceptance.
+
+## 0.1.3 — 2026-12-06
+
+Local swipe navigation (build 6). Gesture-state tests do not establish real-device acceptance.
+
+- Navigate the main image preview and reference window with a two-finger trackpad swipe or one-finger Magic Mouse swipe: left for next, right for previous.
+- Limit a gesture to one image and ignore small movements, vertical input, cancellation, and momentum for paging.
+- Preserve horizontal panning when a zoomed image overflows, and retain independent horizontal scrolling in the bottom filmstrip.
+- Handle navigation in the preview area without a global event monitor or network access.
+
+## 0.1.2 — 2026-12-06
+
+Browsing, multiple selection, and nested organization (build 5). Native UI acceptance is required before installation.
+
+- Select gallery items with a single click and open previews with a double-click or Space.
+- Add Command-click, Shift-click, select all, and group copy, recoverable deletion, and drag moves.
+- Move gallery selections or bottom-filmstrip selections into sidebar portfolios, subfolders, or Inbox without leaving originals in their previous folders; retain asset identities, favorites, tags, and notes.
+- Use native AppKit drag sources and an outline destination, with immediate identity payloads and normal drag cancellation; remove the previous cached-payload and hit-test interception paths.
+- Keep All Media and Favorites as source views rather than drop targets; favorite marking remains a heart-button action.
+- Move media into recoverable Trash and restore trashed selections to a chosen folder by dragging.
+- Support real nested portfolio folders, sidebar expansion, New Subfolder context actions, and `⌘⇧N` at the current location.
+- Put previous/next controls beside the large image and retain left/right arrow navigation; synchronize the main preview, filmstrip, and floating reference window.
+- Read embedded photo metadata on demand, including capture settings, file-supplied place names, and GPS coordinates, using a bounded offline cache.
+- Remove paste commands from individual media menus; retain paste in gallery space and the Edit menu.
+- Add a separately identified, sandboxed UI-check app and synthetic library; keep unfinished builds and test assets out of the everyday app and real library.
+
+## 0.1.1 — 2026-12-06
+
+Portfolios, native menus, and file actions (build 3).
+
+- Rename project folders to portfolios in the interface; each remains a real top-level directory without relocating originals.
+- Remove reference collection controls while retaining legacy database records for compatibility.
+- Make the Inbox view correspond to `收集箱/`; keep Favorites as a view across directories.
+- Move library actions, font selection, and help into the native menu bar; remove import and ellipsis buttons from the browsing interface.
+- Keep import through `⌘O`, drag and drop, and paste, targeting the selected portfolio or the inbox.
+- Add copy, paste into empty gallery space, and recoverable deletion through context menus and keyboard shortcuts.
+- Keep future updates on patch increments according to the user's versioning preference.
+
 ## 0.1.0 — 2026-11-29
 
 Initial public source version (build 1).

@@ -15,7 +15,8 @@ let package = Package(
         .systemLibrary(name: "CSQLite"),
         .target(name: "VisualLibraryCore", dependencies: ["CSQLite"]),
         .executableTarget(name: "VisualLibraryApp", dependencies: ["VisualLibraryCore"]),
-        .testTarget(name: "VisualLibraryCoreTests", dependencies: ["VisualLibraryCore"])
+        .testTarget(name: "VisualLibraryCoreTests", dependencies: ["VisualLibraryCore"]),
+        .testTarget(name: "VisualLibraryAppTests", dependencies: ["VisualLibraryApp", "VisualLibraryCore"])
     ],
     swiftLanguageModes: [.v5]
 )

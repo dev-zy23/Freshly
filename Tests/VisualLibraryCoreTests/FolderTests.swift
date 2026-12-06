@@ -230,4 +230,93 @@ final class FolderTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("原件")), Data([1]))
         XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("原件")), Data([2]))
     }
+
+    func testCreatesDateSubfoldersAndEnumeratesHierarchyWithoutInboxOrLinks() throws {
+        let root = try fixtureRoot()
+        let album = try LibraryFolders.createProject(named: "阿勒泰", in: root)
+        _ = try LibraryFolders.createProject(named: "2026年9月10日", in: root, parentRelativePath: "阿勒泰")
+        let day = try LibraryFolders.createProject(named: " 2026年9月2日 ", in: root, parentRelativePath: "阿勒泰")
+        _ = try LibraryFolders.createProject(named: "上午", in: root, parentRelativePath: "阿勒泰/2026年9月2日")
+        let inbox = root.appendingPathComponent("收集箱/不显示的子目录")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: album.appendingPathComponent(".隐藏"), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: album.appendingPathComponent("日期链接"), withDestinationURL: day)
+        try FileManager.default.createSymbolicLink(at: album.appendingPathComponent("失效链接"), withDestinationURL: root.appendingPathComponent("不存在"))
+
+        let tree = try LibraryFolders.tree(in: root)
+
+        XCTAssertEqual(try LibraryFolders.list(in: root), ["阿勒泰"])
+        XCTAssertEqual(tree.map(\.relativePath), ["阿勒泰", "阿勒泰/2026年9月2日", "阿勒泰/2026年9月2日/上午", "阿勒泰/2026年9月10日"])
+        XCTAssertEqual(tree.map(\.depth), [0, 1, 2, 1])
+        XCTAssertEqual(tree[1].name, "2026年9月2日")
+        XCTAssertEqual(tree[1].parentPath, "阿勒泰")
+        XCTAssertNil(tree[0].parentPath)
+        XCTAssertEqual(try LibraryFolders.directory(at: tree[2].relativePath, in: root), day.appendingPathComponent("上午", isDirectory: true))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
+    }
+
+    func testNestedCreationRejectsTraversalMissingAndLinkedParents() throws {
+        let root = try fixtureRoot(), outside = try fixtureRoot()
+        let album = try LibraryFolders.createProject(named: "阿勒泰", in: root)
+        try FileManager.default.createDirectory(at: album.appendingPathComponent(".隐藏"), withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("收集箱"), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: album.appendingPathComponent("外链"), withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(at: album.appendingPathComponent("内链"), withDestinationURL: album)
+        try FileManager.default.createSymbolicLink(at: album.appendingPathComponent("失效链接"), withDestinationURL: outside.appendingPathComponent("缺失"))
+        try Data([1]).write(to: album.appendingPathComponent("文件"))
+        for parent in ["", "/", ".", "..", "../外部", "阿勒泰/../外部", "阿勒泰//", "收集箱", "阿勒泰/.隐藏", "阿勒泰/外链", "阿勒泰/内链", "阿勒泰/失效链接", "阿勒泰/文件", "阿勒泰/缺失"] {
+            XCTAssertThrowsError(try LibraryFolders.createProject(named: "不应新建", in: root, parentRelativePath: parent), parent)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: album.appendingPathComponent("不应新建").path))
+        XCTAssertThrowsError(try LibraryFolders.directory(at: "收集箱", in: root))
+        XCTAssertEqual(try LibraryFolders.directory(at: "收集箱", in: root, allowInbox: true), root.resolvingSymlinksInPath().appendingPathComponent("收集箱", isDirectory: true))
+    }
+
+    func testNestedRenamePreservesEntireSubtreeAndNeverReplacesSibling() throws {
+        let root = try fixtureRoot()
+        _ = try LibraryFolders.createProject(named: "阿勒泰", in: root)
+        let old = try LibraryFolders.createProject(named: "九月二日", in: root, parentRelativePath: "阿勒泰")
+        let nested = try LibraryFolders.createProject(named: "上午", in: root, parentRelativePath: "阿勒泰/九月二日")
+        let asset = nested.appendingPathComponent("照片.png")
+        try Data("原始素材".utf8).write(to: asset)
+        let scanner = MediaScanner(stabilityInterval: 0)
+        var record = try XCTUnwrap(scanner.scan(root: root, existing: []).first)
+        record.favorite = true; record.tags = ["旅行"]; record.note = "拍摄备注"
+        let sibling = try LibraryFolders.createProject(named: "九月三日", in: root, parentRelativePath: "阿勒泰")
+        try Data([2]).write(to: sibling.appendingPathComponent("保留.png"))
+        XCTAssertThrowsError(try LibraryFolders.renameProject(at: "阿勒泰/九月二日", to: "九月三日", in: root))
+
+        let renamed = try LibraryFolders.renameProject(at: "阿勒泰/九月二日", to: " 2026年9月2日 ", in: root)
+        let rescanned = try scanner.scan(root: root, existing: [record])
+        let moved = try XCTUnwrap(rescanned.first { $0.id == record.id })
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(moved.relativePath, "阿勒泰/2026年9月2日/上午/照片.png")
+        XCTAssertEqual(moved.fileIdentity, record.fileIdentity)
+        XCTAssertEqual(moved.favorite, record.favorite)
+        XCTAssertEqual(moved.tags, record.tags)
+        XCTAssertEqual(moved.note, record.note)
+        XCTAssertEqual(try Data(contentsOf: renamed.appendingPathComponent("上午/照片.png")), Data("原始素材".utf8))
+        XCTAssertEqual(try Data(contentsOf: sibling.appendingPathComponent("保留.png")), Data([2]))
+        let upper = try LibraryFolders.renameProject(at: "阿勒泰", to: "阿勒泰旅行", in: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: upper.appendingPathComponent("2026年9月2日/上午/照片.png").path))
+    }
+
+    func testInboxNameIsReservedOnlyAtTheLibraryRootAndExternalVisibleNamesResolveSafely() throws {
+        let root = try fixtureRoot()
+        let album = try LibraryFolders.createProject(named: "阿勒泰", in: root)
+        let nestedInbox = try LibraryFolders.createProject(named: "收集箱", in: root, parentRelativePath: "阿勒泰")
+        let externalName = album.appendingPathComponent("Finder:原有名称", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalName, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("收集箱/不应列出"), withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try LibraryFolders.createProject(named: "收集箱", in: root))
+        XCTAssertEqual(try LibraryFolders.directory(at: "阿勒泰/收集箱", in: root), nestedInbox)
+        XCTAssertEqual(try LibraryFolders.directory(at: "阿勒泰/Finder:原有名称", in: root), externalName)
+        XCTAssertEqual(Set(try LibraryFolders.tree(in: root).map(\.relativePath)), ["阿勒泰", "阿勒泰/收集箱", "阿勒泰/Finder:原有名称"])
+        let renamed = try LibraryFolders.renameProject(at: "阿勒泰/Finder:原有名称", to: "日期", in: root)
+        XCTAssertEqual(renamed.deletingLastPathComponent(), album)
+        XCTAssertEqual(try LibraryFolders.renameProject(at: "阿勒泰/日期", to: "日期二", in: root).lastPathComponent, "日期二")
+    }
 }

@@ -5,4 +5,5 @@
 /// Shared names for files and directories managed inside a visual library.
 public enum LibraryLayout {
     public static let metadataDirectoryName = ".library"
+    public static let inboxDirectoryName = "收集箱"
 }

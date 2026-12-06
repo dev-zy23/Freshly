@@ -371,6 +371,7 @@ public final class MediaPipeline: @unchecked Sendable {
     }
 
     private static func render(_ url: URL, kind: MediaKind, pixelSize: Int) -> CGImage? {
+        if kind == .audio { return audioPlaceholder(pixelSize: pixelSize) }
         if kind == .video {
             let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
@@ -395,6 +396,28 @@ public final class MediaPipeline: @unchecked Sendable {
                    operation: .copy, fraction: 1, respectFlipped: false, hints: nil)
         NSGraphicsContext.restoreGraphicsState()
         return bitmap.cgImage
+    }
+
+    /// A small vector-style placeholder avoids probing every track just to draw a gallery tile.
+    private static func audioPlaceholder(pixelSize: Int) -> CGImage? {
+        let size = max(64, min(1024, pixelSize))
+        guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+            bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: CGFloat(size) / 1024, y: CGFloat(size) / 1024)
+        context.setFillColor(CGColor(red: 0.94, green: 0.97, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        context.setFillColor(CGColor(red: 0.20, green: 0.49, blue: 0.86, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 245, y: 240, width: 210, height: 145))
+        context.fillEllipse(in: CGRect(x: 535, y: 305, width: 210, height: 145))
+        context.fill(CGRect(x: 415, y: 315, width: 40, height: 425))
+        context.fill(CGRect(x: 705, y: 380, width: 40, height: 425))
+        context.move(to: CGPoint(x: 415, y: 740))
+        context.addLine(to: CGPoint(x: 745, y: 815))
+        context.addLine(to: CGPoint(x: 745, y: 700))
+        context.addLine(to: CGPoint(x: 415, y: 625))
+        context.closePath(); context.fillPath()
+        return context.makeImage()
     }
 
     private static func write(_ image: CGImage, to target: URL) {
