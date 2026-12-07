@@ -2,6 +2,17 @@
 
 Versions 0.1.1–0.1.3 were local development iterations. Their accumulated source changes are first committed with 0.2.0; the entries below document those iterations, rather than separate historical source snapshots.
 
+## 0.2.1 — 2026-12-08
+
+Direct system AirDrop for local media (build 8).
+
+- Add a square-with-up-arrow AirDrop action to the gallery and large-preview toolbars, media context menus, and the File menu.
+- Send one or several original media files through the same action, retaining library originals and organization metadata.
+- Open the system AirDrop window directly so the user chooses a receiving device there.
+- Clean up canceled system windows so the action can reopen, and leave keyboard handling to the system during sharing.
+- Delegate wireless transfer and device availability to macOS system services without adding app network entitlements.
+- Keep actual two-device transfer acceptance separate from automated checks and system-window presentation.
+
 ## 0.2.0 — 2026-12-07
 
 Local music collection and playback (build 7).

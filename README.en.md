@@ -6,7 +6,7 @@ This repository currently provides source code only, with no published installer
 
 Freshly is a native macOS media library for collecting, organizing, and browsing local images, animations, videos, and music. Originals stay as ordinary files. Favorites, tags, and notes stay in a local SQLite database.
 
-**Version 0.2.0 (build 7)** · macOS 14+ · Apple silicon (arm64) · [GNU GPL v3.0](LICENSE)
+**Version 0.2.1 (build 8)** · macOS 14+ · Apple silicon (arm64) · [GNU GPL v3.0](LICENSE)
 
 ## Features and storage
 
@@ -18,6 +18,7 @@ Freshly is a native macOS media library for collecting, organizing, and browsing
 - Move one or several gallery or filmstrip items to sidebar folders or Inbox while retaining organization metadata.
 - On-demand image information, including camera settings, capture time, embedded place names, and GPS coordinates.
 - A Music filter and local audio player with play/pause, seeking, and volume controls; audio uses the same favorites, copy, move, and recoverable deletion actions.
+- Direct system AirDrop for sending one or several original media files while retaining library originals.
 - An in-app trash with restoration, plus access to originals through Finder.
 
 Media support depends on macOS system decoders and each file's encoding. Music formats include MP3, M4A/M4B, AAC, WAV, AIFF (`.aif`/`.aiff`), FLAC, and CAF. Animations appear as still images in the floating reference window. Freshly has no accounts, cloud sync, telemetry, image editing, or image generation.
@@ -27,6 +28,8 @@ Choose or create a local library folder on first launch, such as `~/Pictures/Fre
 Imports through `⌘O`, external drag and drop, or paste copy files into the selected portfolio or subfolder. Pasting in All Media, Inbox, or Favorites targets the inbox. Source files are retained, filename collisions receive a new number, and ordinary imports or drops onto the gallery index existing library files in place.
 
 Single-click a gallery item to select it, then double-click or press Space to preview. Use Command-click to toggle noncontiguous selections, Shift-click for a contiguous range, and `⌘A` to select all visible media. Control-click retains its macOS context-menu behavior. Filmstrip clicks switch the current image and also support multiple selection. Copy, delete, and drag operations act on the selected group.
+
+Select one or several media items, then click the square-with-up-arrow AirDrop button in the gallery or large-preview toolbar. Media context menus and the File menu invoke the same action. The app opens the system AirDrop window directly, where you choose a receiving device. Images, animations, videos, and music are sent as original files; library originals and organization metadata remain in place. Discovery, receiving settings, and transfer availability are controlled by macOS and the devices.
 
 Choose Music to filter audio files. Double-click a track or press Space in the gallery to open its preview. Within the music preview, Space or `P` toggles playback and Escape returns to the gallery. The player also supports timeline seeking and volume adjustment. Switching media or leaving the preview stops the previous audio. Embedded title, artist, album, duration, and artwork are read on demand; a music symbol is used when no artwork exists, and covers are never downloaded. Audio originals remain in their portfolio or Inbox folders. Scanning discovers existing audio files without relocating the library.
 
@@ -44,7 +47,7 @@ Other applications or agents can save directly into the intended portfolio folde
 
 Library and file actions are available in the native menu bar. The main window keeps browsing controls such as search, type filters, sorting, and thumbnail size. Choose the interface font under View → 中文字体, and find keyboard instructions in Help.
 
-The sandboxed app uses user-selected folders and security-scoped bookmarks, with no network client or server entitlement. Cloud services may still synchronize a library placed in their folders.
+The sandboxed app uses user-selected folders and security-scoped bookmarks, with no network client or server entitlement. macOS system services handle AirDrop's wireless transfer without adding app network permissions. Cloud services may still synchronize a library placed in their folders.
 
 Quit before backing up the entire library, including the hidden `.library` folder containing `library.sqlite`, `trash.json`, and `Trash/`. Include any SQLite `-wal` or `-shm` sidecars. Copying a portfolio folder alone omits organization metadata. Thumbnail caches can be rebuilt.
 
@@ -98,6 +101,8 @@ Build a separate app for native UI validation:
 ```
 
 The output is `.build/ui-check.noindex/Library UI Check.app`, with its own bundle identifier, sandbox container, and synthetic media library. Fixtures include generated images and a one-second, quiet PCM WAV rather than personal media. The script does not install the app or replace the everyday copy. Use this app to verify double-clicking, multiple selection, filmstrip drops, drag cancellation, synchronized navigation, touch gestures, music playback, and normal quit behavior. Gesture-state tests do not replace acceptance with a real trackpad or Magic Mouse. Never create QA images, audio, or portfolios in a user's real library, and do not install an unaccepted UI build over the everyday app. Quit and archive or remove the validation bundle afterward.
+
+Check AirDrop with single and multiple files, toolbar/context-menu/File-menu entry points, and cancellation. Automated checks or successfully opening the system window do not establish that a receiving device obtained the files; actual transfers require separate acceptance with two devices.
 
 
 See [architecture](docs/architecture.md), [changelog](CHANGELOG.md), and [contributor instructions](AGENTS.md). The current repository code is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: `GPL-3.0-only`). [NOTICE](NOTICE) records the project copyright and license application statement.

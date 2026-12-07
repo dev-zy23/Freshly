@@ -134,6 +134,7 @@ final class LibraryState: ObservableObject {
     var canCopySelectedFile: Bool { root != nil && scope != "trash" && !selectedAssets.isEmpty && !isShowingFolderSheet }
     var canDeleteSelectedFile: Bool { canCopySelectedFile && !isImporting }
     var canPasteFiles: Bool { root != nil && scope != "trash" && !isImporting && !isShowingFolderSheet }
+    var canAirDropSelectedFiles: Bool { canCopySelectedFile && !isImporting }
 
     var selectedAsset: AssetRecord? {
         visibleAssets.first { $0.id == selectedID }
@@ -653,6 +654,28 @@ final class LibraryState: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(files)
         status = "已复制 \(files.count) 份原文件"
+    }
+
+    func airDropSelectedFiles() {
+        guard canAirDropSelectedFiles, let root else { return }
+        let token = generation
+        let urls = selectedAssets.map { $0.fileURL(in: root) }
+        let libraryPath = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        guard urls.allSatisfy({ $0.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(libraryPath) }) else {
+            error = "素材文件不在当前素材库中，无法隔空投送。"
+            return
+        }
+        let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+        AirDropSharingController.shared.send(urls: urls, from: window) { [weak self] result in
+            guard let self, self.generation == token else { return }
+            switch result {
+            case .success:
+                self.status = "已通过隔空投送发送 \(urls.count) 份素材"
+            case .failure(let failure):
+                if let issue = failure as? AirDropSharingError, case .cancelled = issue { return }
+                self.error = "隔空投送未能完成：\(failure.localizedDescription)"
+            }
+        }
     }
 
     func deleteSelectedFiles(respectingTextFocus: Bool = true) {

@@ -337,6 +337,9 @@ struct GalleryView: NSViewRepresentable {
                     action(selected.count > 1 ? "复制 \(selected.count) 项素材" : "复制", symbol: "doc.on.doc", key: "c") { [weak self] in
                         self?.state.copySelectedFiles(respectingTextFocus: false)
                     }
+                    action("隔空投送…", symbol: "square.and.arrow.up", enabled: state.canAirDropSelectedFiles) { [weak self] in
+                        self?.state.airDropSelectedFiles()
+                    }
                     menu.addItem(.separator())
                     let shouldFavorite = selected.contains { !$0.favorite }
                     action(shouldFavorite ? "收藏所选素材" : "取消收藏", symbol: "heart") { [weak self] in

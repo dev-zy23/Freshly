@@ -44,6 +44,8 @@ struct ContentView: View {
                         if state.isPreviewing {
                             PreviewView(state: state).contextMenu {
                                 Button("复制") { state.copySelectedFiles(respectingTextFocus: false) }.disabled(!state.canCopySelectedFile)
+                                Button { state.airDropSelectedFiles() } label: { Label("隔空投送…", systemImage: "square.and.arrow.up") }
+                                    .disabled(!state.canAirDropSelectedFiles)
                                 Divider()
                                 Button("删除（移入回收站）") { state.deleteSelectedFiles(respectingTextFocus: false) }
                                     .disabled(!state.canDeleteSelectedFile)
@@ -144,6 +146,17 @@ struct ContentView: View {
                     .frame(minWidth: 140, idealWidth: 230, maxWidth: 290)
                     .background(AppTheme.subtle, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(searchFocused ? AppTheme.accent.opacity(0.45) : .clear, lineWidth: 1))
+                Button { state.airDropSelectedFiles() } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(state.canAirDropSelectedFiles ? AppTheme.text : AppTheme.secondary.opacity(0.4))
+                        .frame(width: 30, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!state.canAirDropSelectedFiles)
+                .help("隔空投送所选素材")
+                .accessibilityLabel("隔空投送")
             }
             HStack(spacing: 12) {
                 HStack(spacing: 5) {

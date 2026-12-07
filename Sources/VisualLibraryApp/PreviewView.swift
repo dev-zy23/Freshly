@@ -42,6 +42,10 @@ struct PreviewView: View {
                         Button("恢复") { state.restoreTrash(asset.id) }
                     } else {
                         Button { state.toggleFavorite(asset.id) } label: { Image(systemName: asset.favorite ? "heart.fill" : "heart").foregroundStyle(asset.favorite ? AppTheme.accent : AppTheme.secondary) }.help(asset.favorite ? "取消收藏（F）" : "收藏（F）")
+                        Button { state.airDropSelectedFiles() } label: { Image(systemName: "square.and.arrow.up") }
+                            .disabled(!state.canAirDropSelectedFiles)
+                            .help("隔空投送所选素材")
+                            .accessibilityLabel("隔空投送")
                     }
                 }.buttonStyle(PreviewChromeButtonStyle()).padding(.horizontal, 18).padding(.vertical, 13).background(AppTheme.canvas)
                 Rectangle().fill(AppTheme.border).frame(height: 1)
@@ -276,6 +280,7 @@ private struct FilmstripCell: View {
             }
         } else {
             action("复制所选素材", symbol: "doc.on.doc") { state.copySelectedFiles(respectingTextFocus: false) }
+            action("隔空投送…", symbol: "square.and.arrow.up") { state.airDropSelectedFiles() }
             action(asset.favorite ? "取消收藏" : "收藏", symbol: "heart") { state.toggleFavorite(asset.id) }
             action("在 Finder 中显示", symbol: "folder") { state.reveal(asset) }
             menu.addItem(.separator())

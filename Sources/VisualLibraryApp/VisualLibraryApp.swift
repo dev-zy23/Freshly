@@ -112,6 +112,9 @@ struct VisualLibraryApp: App {
             // AppKit owns cancellation while a native drag is tracking. Never remove
             // its source view in response to Escape or an editing/navigation key.
             if LibraryDragSession.nativeActive { return event }
+            // The system sharing window owns Escape, arrows, and editing keys.
+            // Library shortcuts must not act on media behind that window.
+            if AirDropSharingController.shared.isSharing { return event }
             let isReference = NSApp.keyWindow?.identifier?.rawValue == "reference"
             if NSApp.keyWindow is NSPanel && !isReference { return event }
             let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
