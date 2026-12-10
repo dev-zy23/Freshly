@@ -6,7 +6,7 @@ This repository currently provides source code only, with no published installer
 
 Freshly is a native macOS media library for collecting, organizing, and browsing local images, animations, videos, and music. Originals stay as ordinary files. Favorites, tags, and notes stay in a local SQLite database.
 
-**Version 0.2.1 (build 8)** · macOS 14+ · Apple silicon (arm64) · [GNU GPL v3.0](LICENSE)
+**Version 0.2.2 (build 9)** · macOS 14+ · Apple silicon (arm64) · [GNU GPL v3.0](LICENSE)
 
 ## Features and storage
 

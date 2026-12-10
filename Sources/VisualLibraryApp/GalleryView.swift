@@ -430,6 +430,7 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         }
         view = container
         view.wantsLayer = true
+        view.layer?.backgroundColor = AppTheme.nsCanvas.cgColor
         imageBox.wantsLayer = true
         imageBox.layer?.backgroundColor = AppTheme.nsCanvas.cgColor
         imageBox.layer?.cornerRadius = 10
@@ -456,6 +457,13 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         nameLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         detailLabel.font = Typography.nsFont(12)
         detailLabel.textColor = NSColor(AppTheme.secondary)
+        for label in [nameLabel, detailLabel] {
+            // A reused card must erase the previous glyphs, including when a
+            // shorter filename replaces a longer one while the gallery is hidden.
+            label.wantsLayer = true
+            label.drawsBackground = true
+            label.backgroundColor = AppTheme.nsCanvas
+        }
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(nameLabel); view.addSubview(detailLabel)
@@ -539,6 +547,7 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
         imageViewAsset.image = NSImage(systemSymbolName: asset.kind == .audio ? "music.note" : asset.kind == .video ? "play.rectangle" : "photo", accessibilityDescription: nil)
         imageViewAsset.contentTintColor = AppTheme.nsAccent.withAlphaComponent(0.48)
         updateSelection()
+        invalidateLabelRendering()
         guard let root else { return }
         loadTask = Task { [weak self] in
             let image = await pipeline.thumbnail(for: asset, root: root, pixelSize: 640)
@@ -549,7 +558,28 @@ final class AdaptiveGalleryLayout: NSCollectionViewFlowLayout {
     }
     @objc private func toggleFavorite() { favoriteHandler?() }
     func cancelLoad() { loadTask?.cancel() }
-    override func prepareForReuse() { super.prepareForReuse(); loadTask?.cancel(); assetID = nil; imageViewAsset.image = nil; favoriteHandler = nil; activationHandler = nil; isHovered = false; isFavorite = false; favorite.isHidden = true }
+    private func invalidateLabelRendering() {
+        view.needsLayout = true
+        view.needsDisplay = true
+        nameLabel.needsDisplay = true
+        detailLabel.needsDisplay = true
+    }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadTask?.cancel()
+        assetID = nil
+        imageViewAsset.image = nil
+        nameLabel.stringValue = ""
+        detailLabel.stringValue = ""
+        nameLabel.toolTip = nil
+        view.setAccessibilityLabel(nil)
+        favoriteHandler = nil
+        activationHandler = nil
+        isHovered = false
+        isFavorite = false
+        favorite.isHidden = true
+        invalidateLabelRendering()
+    }
     deinit { loadTask?.cancel() }
 }
 
@@ -557,6 +587,17 @@ final class AssetCellView: NSView {
     var openHandler: (() -> Void)?
     var hoverHandler: ((Bool) -> Void)?
     private var hoverArea: NSTrackingArea?
+
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // AppKit may retain a card's backing contents across collection reloads.
+        // Clear the dirty area before drawing the current filename and metadata.
+        AppTheme.nsCanvas.setFill()
+        // Since macOS 14, the dirty rect may extend beyond this card's bounds.
+        // Leave neighboring cards and their backing contents untouched.
+        dirtyRect.intersection(bounds).fill()
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

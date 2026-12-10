@@ -2,6 +2,14 @@
 
 Versions 0.1.1–0.1.3 were local development iterations. Their accumulated source changes are first committed with 0.2.0; the entries below document those iterations, rather than separate historical source snapshots.
 
+## 0.2.2 — 2026-12-11
+
+Gallery filename redraw fix (build 9).
+
+- Erase previous filename and metadata glyphs when gallery cards refresh or are reused.
+- Paint an opaque card background and invalidate only the affected card and labels.
+- Clear cached label contents during reuse while preserving originals, selection, and file actions.
+
 ## 0.2.1 — 2026-12-08
 
 Direct system AirDrop for local media (build 8).

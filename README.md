@@ -4,7 +4,7 @@
 
 Freshly 是一款原生 macOS 本地素材库，用来离线收集、整理和浏览图片、动图、视频与音乐。原件保留为普通文件，整理信息保存在本地。没有账号、云同步、遥测或图片编辑功能。
 
-**版本：0.2.1（build 8）** · macOS 14+ · Apple silicon（arm64）· [GNU GPL v3.0](LICENSE)
+**版本：0.2.2（build 9）** · macOS 14+ · Apple silicon（arm64）· [GNU GPL v3.0](LICENSE)
 
 当前仅提供源码，未发布安装包、Git 标签或 GitHub Release。其他 Mac 用户可按下文自行构建；构建所需的 Xcode 与 Swift 工具链不属于应用运行依赖。
 
